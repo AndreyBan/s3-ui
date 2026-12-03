@@ -8,6 +8,7 @@ import type {
   IpcResult,
   ObjectInfo,
   ListResult,
+  McpSettingsInput,
   ProgressEvent,
   S3ProfileInput,
   S3ProfileMeta,
@@ -15,6 +16,7 @@ import type {
 } from '../shared/types'
 import { readClipboardFilePaths } from './clipboard'
 import * as convert from './convert'
+import { copyMcpConfig, getMcpStatus, rotateMcpToken, saveMcpSettings } from './mcp/settings'
 import * as s3 from './s3'
 import * as store from './store'
 import { scanDirectory } from './walk'
@@ -92,6 +94,27 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   })
   handle<null>('profiles:test', async (input: S3ProfileInput) => {
     await s3.list(inputToProfile(input), '', null)
+    return null
+  })
+
+  // ---- Локальный MCP ----
+  handle('mcp:status', getMcpStatus)
+  handle('mcp:save', (input: McpSettingsInput) => saveMcpSettings(input))
+  handle('mcp:pickUploadFolders', async () => {
+    const win = getWindow()
+    if (!win) return []
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Выберите папки, из которых MCP может загружать файлы',
+      properties: ['openDirectory', 'multiSelections'],
+    })
+    return res.canceled ? [] : res.filePaths
+  })
+  handle('mcp:copyConfig', async () => {
+    await copyMcpConfig()
+    return null
+  })
+  handle('mcp:rotateToken', async () => {
+    await rotateMcpToken()
     return null
   })
 
@@ -284,9 +307,9 @@ export function registerIpc(getWindow: () => BrowserWindow | null): void {
   handle<ImageConvertResult>(
     's3:convertImages',
     (targets: ImageConvertTargets, options: ImageConvertOptions) =>
-      convert.convertTargets(requireActiveProfile(), targets, options, (ev) =>
-        emitProgress(getWindow(), ev),
-      ),
+      convert.convertTargets(requireActiveProfile(), targets, options, {
+        onProgress: (ev) => emitProgress(getWindow(), ev),
+      }),
   )
 }
 

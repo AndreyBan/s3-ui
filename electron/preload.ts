@@ -12,6 +12,12 @@ const api: S3Api = {
   clearAllProfiles: () => ipcRenderer.invoke('profiles:clearAll'),
   testConnection: (input) => ipcRenderer.invoke('profiles:test', input),
 
+  getMcpStatus: () => ipcRenderer.invoke('mcp:status'),
+  saveMcpSettings: (input) => ipcRenderer.invoke('mcp:save', input),
+  pickMcpUploadFolders: () => ipcRenderer.invoke('mcp:pickUploadFolders'),
+  copyMcpConfig: () => ipcRenderer.invoke('mcp:copyConfig'),
+  rotateMcpToken: () => ipcRenderer.invoke('mcp:rotateToken'),
+
   // Файловые операции
   list: (prefix, token) => ipcRenderer.invoke('s3:list', prefix, token),
   createFolder: (prefix) => ipcRenderer.invoke('s3:createFolder', prefix),

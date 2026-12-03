@@ -101,6 +101,18 @@ export type IpcResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: string; code?: string }
 
+export interface McpSettingsInput {
+  enabled: boolean
+  profileIds: string[]
+  uploadRoots: string[]
+}
+
+export interface McpStatus extends McpSettingsInput {
+  running: boolean
+  url: string
+  error?: string
+}
+
 /** Полезная нагрузка загрузки байтами (drag-and-drop). */
 export interface UploadPayload {
   name: string
@@ -117,6 +129,13 @@ export interface S3Api {
   setActiveProfile(id: string): Promise<IpcResult<null>>
   clearAllProfiles(): Promise<IpcResult<null>>
   testConnection(input: S3ProfileInput): Promise<IpcResult<null>>
+
+  // Локальная интеграция MCP
+  getMcpStatus(): Promise<IpcResult<McpStatus>>
+  saveMcpSettings(input: McpSettingsInput): Promise<IpcResult<McpStatus>>
+  pickMcpUploadFolders(): Promise<IpcResult<string[]>>
+  copyMcpConfig(): Promise<IpcResult<null>>
+  rotateMcpToken(): Promise<IpcResult<null>>
 
   // Файловые операции (в контексте активного профиля)
   list(prefix: string, continuationToken?: string | null): Promise<IpcResult<ListResult>>
