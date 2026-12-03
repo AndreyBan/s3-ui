@@ -24,6 +24,7 @@ import type {
 
 const DELIMITER = '/'
 const PAGE_SIZE = 200
+export const DELETE_BATCH_SIZE = 1000
 
 // Кэш клиентов по id профиля, чтобы не пересоздавать на каждый запрос.
 const clientCache = new Map<string, { client: S3Client; signature: string }>()
@@ -134,18 +135,22 @@ export async function createFolder(profile: S3Profile, prefix: string): Promise<
   )
 }
 
+/** Удалить один пакет точных ключей и сохранить ошибки по отдельным объектам. */
+export function deleteObjectBatch(profile: S3Profile, keys: string[]) {
+  return getClient(profile).send(
+    new DeleteObjectsCommand({
+      Bucket: profile.bucket,
+      Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+    }),
+  )
+}
+
 /** Удаление списка ключей батчами по 1000 (лимит DeleteObjects). */
 export async function deleteObjects(profile: S3Profile, keys: string[]): Promise<number> {
-  const client = getClient(profile)
   let deleted = 0
-  for (let i = 0; i < keys.length; i += 1000) {
-    const batch = keys.slice(i, i + 1000)
-    const res = await client.send(
-      new DeleteObjectsCommand({
-        Bucket: profile.bucket,
-        Delete: { Objects: batch.map((Key) => ({ Key })), Quiet: true },
-      }),
-    )
+  for (let i = 0; i < keys.length; i += DELETE_BATCH_SIZE) {
+    const batch = keys.slice(i, i + DELETE_BATCH_SIZE)
+    const res = await deleteObjectBatch(profile, batch)
     deleted += batch.length - (res.Errors?.length ?? 0)
     if (res.Errors?.length) {
       throw new Error(`Не удалось удалить ${res.Errors.length} объект(ов): ${res.Errors[0]?.Message ?? ''}`)
@@ -264,6 +269,29 @@ export async function uploadBuffer(
     onProgress?.(p.loaded ?? 0, p.total ?? body.length)
   })
   await upload.done()
+}
+
+/** Условная запись для MCP: существующий объект сохраняется даже при параллельной загрузке. */
+export async function putObjectIfMissing(
+  profile: S3Profile,
+  key: string,
+  body: Readable | Buffer,
+  size: number,
+): Promise<boolean> {
+  try {
+    await getClient(profile).send(new PutObjectCommand({
+      Bucket: profile.bucket,
+      Key: key,
+      Body: body,
+      ContentLength: size,
+      ContentType: contentTypeFor(key),
+      IfNoneMatch: '*',
+    }))
+    return true
+  } catch (error) {
+    if ((error as { $metadata?: { httpStatusCode?: number } })?.$metadata?.httpStatusCode === 412) return false
+    throw error
+  }
 }
 
 export { basename }

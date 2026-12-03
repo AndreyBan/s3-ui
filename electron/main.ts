@@ -2,6 +2,7 @@ import { app, BrowserWindow, Menu, net, protocol, shell } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { registerIpc } from './ipc'
+import { initializeMcp, stopMcp } from './mcp/settings'
 
 // Dev-режим: не запакованное приложение И не форсированный прод (npm start).
 const isDev = !app.isPackaged && process.env.NODE_ENV !== 'production'
@@ -30,6 +31,12 @@ function registerAppProtocol(): void {
 }
 
 function createWindow(): void {
+  const icon = process.platform === 'linux'
+    ? app.isPackaged
+      ? join(process.resourcesPath, 's3-ui.png')
+      : join(app.getAppPath(), 'build', 'icons', '256x256.png')
+    : undefined
+
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -37,6 +44,7 @@ function createWindow(): void {
     minHeight: 600,
     backgroundColor: '#0f172a',
     title: 'S3 UI',
+    icon,
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -107,16 +115,28 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
-app.whenReady().then(() => {
-  if (!isDev) registerAppProtocol()
-  registerIpc(() => mainWindow)
-  buildMenu()
-  createWindow()
-
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow?.isMinimized()) mainWindow.restore()
+    mainWindow?.focus()
   })
-})
+
+  app.whenReady().then(() => {
+    if (!isDev) registerAppProtocol()
+    void initializeMcp()
+    registerIpc(() => mainWindow)
+    buildMenu()
+    createWindow()
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    })
+  })
+}
+
+app.on('before-quit', stopMcp)
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

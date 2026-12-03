@@ -106,6 +106,8 @@ async function clearAll() {
           Удалить все профили
         </button>
       </div>
+
+      <McpSettings :profiles="profiles.profiles" />
     </div>
 
     <p class="mt-4 text-xs text-slate-400">

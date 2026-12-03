@@ -52,8 +52,14 @@ export async function convertTargets(
   profile: S3Profile,
   targets: ImageConvertTargets,
   options: ImageConvertOptions,
-  onProgress?: (ev: ProgressEvent) => void,
+  handlers: {
+    onProgress?: (ev: ProgressEvent) => void
+    onFailure?: (key: string, error: unknown) => void
+    checkAccess?: () => void
+    createOnly?: boolean
+  } = {},
 ): Promise<ImageConvertResult> {
+  const { onProgress, onFailure, checkAccess, createOnly } = handlers
   const formats = options.formats.filter((f): f is ImageFormat => f === 'webp' || f === 'avif' || f === 'png')
   if (formats.length === 0) throw new Error('Не выбран ни один формат для конвертации.')
   const quality = Math.min(100, Math.max(1, Math.round(options.quality)))
@@ -64,6 +70,7 @@ export async function convertTargets(
   const candidates = new Set<string>()
 
   for (const prefix of targets.prefixes ?? []) {
+    checkAccess?.()
     const norm = prefix.endsWith('/') ? prefix : prefix + '/'
     scanned.push(norm)
     for (const key of await s3.listAllKeys(profile, norm)) {
@@ -96,6 +103,7 @@ export async function convertTargets(
     for (const format of formatsFor(key, formats)) {
       const dest = targetKey(key, format)
       try {
+        checkAccess?.()
         if (await destTaken(dest)) {
           result.skipped++
           continue
@@ -106,21 +114,31 @@ export async function convertTargets(
         }
         onProgress?.({ id: dest, loaded: 0, total: 1, done: false })
         const out = await encode(buffer, format, quality, options.optimize)
-        await s3.uploadBuffer(profile, out, dest, (loaded, total) => {
-          onProgress?.({ id: dest, loaded, total, done: false })
-        })
+        if (createOnly) {
+          checkAccess?.()
+          if (!await s3.putObjectIfMissing(profile, dest, out, out.length)) {
+            existing.add(dest)
+            result.skipped++
+            continue
+          }
+        } else {
+          await s3.uploadBuffer(profile, out, dest, (loaded, total) => {
+            onProgress?.({ id: dest, loaded, total, done: false })
+          })
+        }
         existing.add(dest)
         result.converted++
         producedAny = true
         onProgress?.({ id: dest, loaded: 1, total: 1, done: true })
       } catch (e: any) {
         result.failed++
+        onFailure?.(dest, e)
         onProgress?.({ id: dest, loaded: 1, total: 1, done: true, error: e?.message ?? 'Ошибка' })
       }
     }
 
     // Удаляем оригинал только если хотя бы одна конвертация прошла успешно.
-    if (options.deleteOriginals && producedAny) originalsToDelete.push(key)
+    if (!createOnly && options.deleteOriginals && producedAny) originalsToDelete.push(key)
   }
 
   if (originalsToDelete.length) {
